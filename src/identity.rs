@@ -16,7 +16,7 @@
 //! a boundary only once a second uid exists — which is why they are enforced
 //! here rather than left to the caller.
 
-use ed25519_dalek::{Signature as Ed25519Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature as Ed25519Signature, Signer, SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
 
 use crate::error::{ProtoError, ProtoResult};
@@ -158,14 +158,12 @@ impl XipIdentity {
     /// Accepts `did:key:z…` and legacy `did:exo:…`; both carry
     /// `bs58(0xed01 || pubkey32)`.
     pub fn did_to_public_key(did: &str) -> Option<[u8; 32]> {
-        let encoded = did
-            .strip_prefix("did:key:z")
-            .or_else(|| did.strip_prefix("did:exo:"))?;
-        let bytes = bs58::decode(encoded).into_vec().ok()?;
-        if bytes.len() < 34 || bytes[0] != 0xed || bytes[1] != 0x01 {
-            return None;
-        }
-        bytes[2..34].try_into().ok()
+        let bytes = crate::did_key_bytes(did, true).ok()?;
+        // a weak (small-order) key verifies forged signatures: not an identity
+        VerifyingKey::from_bytes(&bytes)
+            .ok()
+            .filter(|k| !k.is_weak())
+            .map(|_| bytes)
     }
 
     /// This identity's DID.
@@ -195,11 +193,14 @@ impl XipIdentity {
         let Ok(verifying_key) = VerifyingKey::from_bytes(public_key) else {
             return false;
         };
+        if verifying_key.is_weak() {
+            return false;
+        }
         let Ok(sig_bytes) = TryInto::<[u8; 64]>::try_into(signature) else {
             return false;
         };
         verifying_key
-            .verify(message, &Ed25519Signature::from_bytes(&sig_bytes))
+            .verify_strict(message, &Ed25519Signature::from_bytes(&sig_bytes))
             .is_ok()
     }
 

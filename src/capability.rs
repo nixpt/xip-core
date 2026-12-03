@@ -3,7 +3,7 @@ use crate::{
     types::{Did, ServiceId},
 };
 use chrono::{DateTime, Timelike, Utc};
-use ed25519_dalek::{Signature as Ed25519Signature, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature as Ed25519Signature, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -20,6 +20,7 @@ pub const LEGACY_REMOVED_IN: &str = "0.2.0";
 
 /// Which signed form a verified token or envelope used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SigFormat {
     /// SDF/1 (`xip.cap` v1 / `xip.envelope` v1).
     Sdf1,
@@ -30,44 +31,74 @@ pub enum SigFormat {
 
 pub(crate) fn sdf_err(e: SdfError) -> ProtoError {
     match e {
-        SdfError::Expired | SdfError::NotYetValid | SdfError::FutureIat => {
-            ProtoError::ExpiredToken(format!("{}: {e:?}", e.code()))
+        SdfError::Expired => ProtoError::ExpiredToken(format!("{}: {e:?}", e.code())),
+        SdfError::NotYetValid | SdfError::FutureIat => {
+            ProtoError::NotYetValid(format!("{}: {e:?}", e.code()))
         }
+        // the document is the wrong shape, not badly signed
+        SdfError::TooLarge
+        | SdfError::Malformed(_)
+        | SdfError::WrongType { .. }
+        | SdfError::UnknownVersion
+        | SdfError::Schema(_) => ProtoError::InvalidCapability(format!("{}: {e:?}", e.code())),
         _ => ProtoError::InvalidSignature(format!("{}: {e:?}", e.code())),
     }
 }
 
 /// XIP capability token — core wire type carried inside `XipEnvelope`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CapabilityToken {
+    /// Token id, generated at issue and signed as `jti`.
     pub id: String,
+    /// Audience DID, signed as `aud`.
     pub aud: Did,
+    /// Issuer DID, signed as `iss`; the signing key must be this DID's.
     pub iss: Did,
+    /// Name of the capability granted, signed as `cap`.
     pub capability: String,
+    /// Scope of the grant. `xip.cap` v1 can sign only `Global`, `Service` and `Resource`.
     pub scope: CapabilityScope,
+    /// Expiry in UTC. Signing refuses a token whose `exp` is `None`; sub-second parts are dropped when signing.
     pub exp: Option<DateTime<Utc>>,
+    /// Optional not-before time in UTC; sub-second parts are dropped when signing.
     pub nbf: Option<DateTime<Utc>>,
+    /// Issue time in UTC, set to now at creation; sub-second part dropped when signing.
     pub iat: DateTime<Utc>,
+    /// Free-form metadata. Signing refuses any value that is not a JSON string.
     pub metadata: HashMap<String, serde_json::Value>,
+    /// The issuer's signature: `sdf1:` plus base64url for SDF/1 (or a bs58 legacy signature on old tokens). Empty until signed.
     pub sig: String,
 }
 
 /// Scope of a capability grant.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value")]
+#[non_exhaustive]
 pub enum CapabilityScope {
+    /// Everything; signed as `*`.
     Global,
+    /// One service, by id; signed as `service:<id>`.
     Service(ServiceId),
+    /// One resource, by exact string; signed as `resource:<r>`.
     Resource(String),
+    /// A path prefix: grants any requested path that starts with this string. Cannot be signed in `xip.cap` v1.
     Path(String),
+    /// A network endpoint pattern; see [`NetworkScope::matches`]. Cannot be signed in `xip.cap` v1.
     Network(NetworkScope),
+    /// A key/value map; grants a requested map that contains all of these entries. Cannot be signed in `xip.cap` v1.
     Custom(HashMap<String, serde_json::Value>),
 }
 
+/// A network endpoint pattern: host, optional port range and protocol.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NetworkScope {
+    /// Host: an exact name, `*` for any host, or a prefix ending in `*`.
     pub host: String,
+    /// Inclusive `(start, end)` port range. `None` places no port restriction.
     pub port: Option<(u16, u16)>,
+    /// Protocol name, compared for equality.
     pub protocol: String,
 }
 
@@ -195,7 +226,16 @@ impl CapabilityToken {
         Ok(Some(doc))
     }
 
+    /// Verify against the key `iss` names, so the claimed issuer is the signer.
+    /// Prefer this to [`Self::verify`], which trusts the caller to pass the right key.
+    pub fn verify_issuer(&self) -> ProtoResult<()> {
+        self.verify(&crate::verifying_key_from_did(&self.iss)?)
+    }
+
     /// Verify against `verifying_key`, which must be `iss`'s, at the current time.
+    ///
+    /// For a legacy-signed token this does not tie `iss` to the key; the caller must.
+    /// Use [`Self::verify_issuer`], which does.
     pub fn verify(&self, verifying_key: &VerifyingKey) -> ProtoResult<()> {
         self.verify_format(verifying_key, Utc::now()).map(|_| ())
     }
@@ -236,6 +276,11 @@ impl CapabilityToken {
     }
 
     fn verify_legacy(&self, verifying_key: &VerifyingKey) -> ProtoResult<()> {
+        if verifying_key.is_weak() {
+            return Err(ProtoError::InvalidSignature(
+                "weak (small-order) public key".into(),
+            ));
+        }
         let message = self.to_signable_bytes()?;
         let signature_bytes = bs58::decode(&self.sig).into_vec().map_err(|e| {
             ProtoError::InvalidSignature(format!("invalid signature encoding: {e}"))
@@ -246,17 +291,20 @@ impl CapabilityToken {
             .map_err(|_| ProtoError::InvalidSignature("signature must be 64 bytes".to_string()))?;
         let signature = Ed25519Signature::from_bytes(&signature_bytes_array);
 
-        verifying_key.verify(&message, &signature).map_err(|e| {
-            ProtoError::InvalidSignature(format!("signature verification failed: {e}"))
-        })
+        verifying_key
+            .verify_strict(&message, &signature)
+            .map_err(|e| {
+                ProtoError::InvalidSignature(format!("signature verification failed: {e}"))
+            })
     }
 
+    /// Check `nbf` and `exp` against `current_time` (default: now). Does not check the signature.
     pub fn is_valid(&self, current_time: Option<DateTime<Utc>>) -> ProtoResult<()> {
         let now = current_time.unwrap_or_else(Utc::now);
 
         if let Some(nbf) = self.nbf {
             if now < nbf {
-                return Err(ProtoError::ExpiredToken(format!(
+                return Err(ProtoError::NotYetValid(format!(
                     "token not yet valid (nbf: {nbf})"
                 )));
             }
@@ -273,6 +321,7 @@ impl CapabilityToken {
         Ok(())
     }
 
+    /// True if the token's capability equals `capability` and its scope covers `scope` (path by prefix, network by [`NetworkScope::matches`], custom by entry containment). Does not check the signature or time.
     pub fn grants_capability(&self, capability: &str, scope: &CapabilityScope) -> bool {
         if self.capability != capability {
             return false;
@@ -290,33 +339,40 @@ impl CapabilityToken {
         }
     }
 
+    /// Set `exp`. Does not re-sign, so the token must be signed again to verify.
     pub fn with_expiration(mut self, exp: DateTime<Utc>) -> Self {
         self.exp = Some(exp);
         self
     }
 
+    /// Set `nbf`. Does not re-sign, so the token must be signed again to verify.
     pub fn with_not_before(mut self, nbf: DateTime<Utc>) -> Self {
         self.nbf = Some(nbf);
         self
     }
 
+    /// Insert a metadata entry. Does not re-sign, so the token must be signed again to verify.
     pub fn with_metadata(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
         self.metadata.insert(key.into(), value);
         self
     }
 
+    /// The capability name.
     pub fn capability(&self) -> &str {
         &self.capability
     }
 
+    /// The scope.
     pub fn scope(&self) -> &CapabilityScope {
         &self.scope
     }
 
+    /// The audience DID.
     pub fn audience(&self) -> &Did {
         &self.aud
     }
 
+    /// The issuer DID.
     pub fn issuer(&self) -> &Did {
         &self.iss
     }
@@ -344,6 +400,7 @@ impl CapabilityToken {
 }
 
 impl NetworkScope {
+    /// A scope for `host` and `protocol` with no port restriction.
     pub fn new(host: impl Into<String>, protocol: impl Into<String>) -> Self {
         Self {
             host: host.into(),
@@ -352,11 +409,13 @@ impl NetworkScope {
         }
     }
 
+    /// Restrict to ports `start` through `end`, inclusive.
     pub fn with_port_range(mut self, start: u16, end: u16) -> Self {
         self.port = Some((start, end));
         self
     }
 
+    /// True if `other` lies within this scope: the host matches, the protocols are equal, and, if this scope has a port range, `other` has a range inside it (an `other` with no range does not match).
     pub fn matches(&self, other: &NetworkScope) -> bool {
         if !self.host_matches(&other.host) {
             return false;
@@ -398,6 +457,7 @@ pub struct CapabilityTokenBuilder {
 }
 
 impl CapabilityTokenBuilder {
+    /// Start a builder with no expiry or not-before set.
     pub fn new(aud: Did, iss: Did, capability: impl Into<String>, scope: CapabilityScope) -> Self {
         Self {
             aud,
@@ -410,21 +470,25 @@ impl CapabilityTokenBuilder {
         }
     }
 
+    /// Set the expiry. [`Self::build`] fails without one.
     pub fn expires_at(mut self, exp: DateTime<Utc>) -> Self {
         self.exp = Some(exp);
         self
     }
 
+    /// Set the not-before time.
     pub fn not_before(mut self, nbf: DateTime<Utc>) -> Self {
         self.nbf = Some(nbf);
         self
     }
 
+    /// Add a metadata entry.
     pub fn with_metadata(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
         self.metadata.insert(key.into(), value);
         self
     }
 
+    /// Set `iat` to now, generate an id and sign with `signing_key`, which must be the issuer's. Fails if signing is refused, for example with no expiry or an unsignable scope.
     pub fn build(self, signing_key: &SigningKey) -> ProtoResult<CapabilityToken> {
         let mut token = CapabilityToken {
             id: generate_token_id(),
@@ -449,15 +513,22 @@ fn whole_seconds(t: DateTime<Utc>) -> DateTime<Utc> {
 
 /// A delegated capability chain.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TokenDelegation {
+    /// Delegation id, generated by [`Self::new`].
     pub id: String,
+    /// The token delegated from.
     pub original_token: CapabilityToken,
+    /// The token derived from it.
     pub delegated_token: CapabilityToken,
+    /// When the delegation was created, in UTC.
     pub delegated_at: DateTime<Utc>,
+    /// Depth as given by the caller; [`Self::validate_chain`] does not check it.
     pub depth: u32,
 }
 
 impl TokenDelegation {
+    /// Pair `original_token` with `delegated_token`. The id and `delegated_at` are generated.
     pub fn new(
         original_token: CapabilityToken,
         delegated_token: CapabilityToken,
@@ -472,6 +543,7 @@ impl TokenDelegation {
         }
     }
 
+    /// Verify the original token against `issuer_key` and the delegated one against `delegating_key`, then require the same capability, a delegated scope no broader than the original, and a delegated `exp` no later than the original's.
     pub fn validate_chain(
         &self,
         issuer_key: &VerifyingKey,
@@ -511,6 +583,7 @@ impl TokenDelegation {
 }
 
 impl CapabilityScope {
+    /// True if this scope covers `other`, by the same rules as [`CapabilityToken::grants_capability`].
     pub fn grants_scope(&self, other: &CapabilityScope) -> bool {
         match (self, other) {
             (CapabilityScope::Global, _) => true,

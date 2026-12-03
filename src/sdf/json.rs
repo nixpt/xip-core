@@ -25,12 +25,16 @@ pub const MAX_DEPTH: usize = 32;
 /// so a float cannot be constructed, signed or emitted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
+    /// JSON `null`.
     Null,
+    /// JSON `true` or `false`.
     Bool(bool),
     /// An integer with `|n| ≤ 2^53 − 1`. Construct through [`Value::int`] to
     /// keep that invariant; [`to_jcs`] refuses a value outside it.
     Int(i64),
+    /// A JSON string.
     String(String),
+    /// A JSON array.
     Array(Vec<Value>),
     /// Member names are unique by construction. `BTreeMap` order (UTF-8 byte
     /// order) is **not** the canonical order; [`to_jcs`] sorts by UTF-16 code
@@ -47,6 +51,7 @@ impl Value {
         (n.unsigned_abs() <= MAX_SAFE_INTEGER as u64).then_some(Value::Int(n))
     }
 
+    /// The string, if this is a `String`.
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::String(s) => Some(s),
@@ -54,6 +59,7 @@ impl Value {
         }
     }
 
+    /// The integer, if this is an `Int`.
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Int(n) => Some(*n),
@@ -61,6 +67,7 @@ impl Value {
         }
     }
 
+    /// The object, if this is an `Object`.
     pub fn as_object(&self) -> Option<&Object> {
         match self {
             Value::Object(o) => Some(o),
@@ -68,6 +75,7 @@ impl Value {
         }
     }
 
+    /// The elements, if this is an `Array`.
     pub fn as_array(&self) -> Option<&[Value]> {
         match self {
             Value::Array(a) => Some(a),

@@ -8,7 +8,7 @@
 //!
 //! Downstream crates build their own [`Registry`] — usually
 //! [`Registry::sdf_v1`] plus their own [`TypeSchema`]s — and pass it to
-//! [`crate::sdf::verify`]. Nothing global, nothing to edit in xip-core.
+//! [`crate::sdf::verify()`]. Nothing global, nothing to edit in xip-core.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -34,7 +34,10 @@ pub enum SignerMode {
     /// `iss` plus every DID named by the payload member `cosigners_member`
     /// (a DID string or an array of distinct DID strings), once each, nobody
     /// else.
-    Cosigned { cosigners_member: &'static str },
+    Cosigned {
+        /// The payload member naming the cosigner DID or DIDs.
+        cosigners_member: &'static str,
+    },
     /// `iss` is an entity root that does not sign; at least *k* distinct members
     /// of the authority set the verifier's context holds for `iss` sign, and the
     /// payload's `authority` names that (newest) set.
@@ -45,9 +48,20 @@ pub enum SignerMode {
 /// (§7.2), and which cap the chain's last link must carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForChain {
+    /// The type may not act `for` another entity.
     Forbidden,
-    Optional { leaf_caps: &'static [&'static str] },
-    Required { leaf_caps: &'static [&'static str] },
+    /// `for` and `chain` may be present; when they are, the chain's last link must
+    /// carry one of `leaf_caps`.
+    Optional {
+        /// Caps of which the chain's last link must carry one.
+        leaf_caps: &'static [&'static str],
+    },
+    /// `for` and `chain` must be present, and the chain's last link must carry one
+    /// of `leaf_caps`.
+    Required {
+        /// Caps of which the chain's last link must carry one.
+        leaf_caps: &'static [&'static str],
+    },
 }
 
 /// How step 9 (anchor) finds the pinned identity (§9).
@@ -73,6 +87,7 @@ pub enum Anchoring {
 /// downstream type can opt into them too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExtraRule {
+    /// No extra rule.
     None,
     /// `deck12.cert`: the §7.2 issuer table. `entity.node` / `entity.human` /
     /// `entity.admin` are issued by the root itself (no `for`, no `chain`);
@@ -87,16 +102,23 @@ pub enum ExtraRule {
 /// One closed schema.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeSchema {
+    /// The type name, such as `xip.grant`.
     pub type_name: &'static str,
+    /// The schema version.
     pub v: u32,
+    /// Who must sign.
     pub mode: SignerMode,
     /// Required members beyond [`COMMON_REQUIRED`].
     pub required: &'static [&'static str],
     /// Optional members beyond [`COMMON_OPTIONAL`].
     pub optional: &'static [&'static str],
+    /// Whether the type may act `for` an entity root.
     pub for_chain: ForChain,
+    /// Size cap in bytes for a document of this type.
     pub max_size: usize,
+    /// How verification finds the pinned identity.
     pub anchoring: Anchoring,
+    /// Extra rule applied beyond the generic ones.
     pub extra: ExtraRule,
     /// The member that names the issuer: `iss` unless the type says otherwise.
     /// `xip.envelope` carries `from` **instead of** `iss` (SIGNING-SPEC §13,
@@ -133,30 +155,37 @@ impl TypeSchema {
             .iter()
             .map(move |m| if *m == "iss" { self.issuer } else { *m })
     }
+    /// Set the signer mode.
     pub const fn mode(mut self, mode: SignerMode) -> Self {
         self.mode = mode;
         self
     }
+    /// Set the required members beyond the common ones.
     pub const fn required(mut self, m: &'static [&'static str]) -> Self {
         self.required = m;
         self
     }
+    /// Set the optional members beyond the common ones.
     pub const fn optional(mut self, m: &'static [&'static str]) -> Self {
         self.optional = m;
         self
     }
+    /// Set the `for`/`chain` rule.
     pub const fn for_chain(mut self, f: ForChain) -> Self {
         self.for_chain = f;
         self
     }
+    /// Set the size cap in bytes. [`Registry::register`] refuses a value outside `1..=DEFAULT_MAX_SIZE`.
     pub const fn max_size(mut self, n: usize) -> Self {
         self.max_size = n;
         self
     }
+    /// Set how verification anchors trust.
     pub const fn anchoring(mut self, a: Anchoring) -> Self {
         self.anchoring = a;
         self
     }
+    /// Set the extra rule.
     pub const fn extra(mut self, e: ExtraRule) -> Self {
         self.extra = e;
         self
@@ -176,8 +205,11 @@ impl TypeSchema {
 /// Why a schema could not be registered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegistryError {
+    /// The type name is not a valid one.
     BadTypeName(String),
+    /// The version is not a valid one.
     BadVersion,
+    /// This `(type, version)` is already registered.
     Duplicate(String, u32),
     /// A listed member collides with a common or reserved member (`sigs`,
     /// `for`, `chain`, …) or is listed twice.
@@ -326,6 +358,7 @@ impl Registry {
             .max()
     }
 
+    /// Iterate the registered schemas, ordered by `(type name, version)`.
     pub fn iter(&self) -> impl Iterator<Item = &TypeSchema> {
         self.types.values()
     }

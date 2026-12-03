@@ -3,7 +3,7 @@
 SDF/1 is the fleet's one signed-document format. The normative spec is deck12's
 `docs/SIGNING-SPEC.md` (nixpt/deck12 @ `a8290d6`); this crate is the **single
 implementation** of it. xip-core's own types, tantra and deck12 all sign and verify
-through this module rather than through copies of it (ADR 0001 §8, issue #5). Three
+through this module rather than through copies of it. Three
 copies of signing code is the XIP-1 bug class SDF/1 exists to end.
 
 ```text
@@ -115,6 +115,27 @@ pub fn registry() -> Registry {
 }
 ```
 
+A registry names the members of a type; it does not type them. A document with
+`"rev": 5` passes `sdf::verify` if `rev` is a listed member, so check member shapes
+(string, array of strings, a 40-hex revision) after `verify` returns. Trust
+`Verified::anchor` as the publisher: it is the pinned key the signature matched.
+
+### Worked example: `crush.capsule.release` v1
+
+A publisher signs one release record (name, version, repo, tag, rev, declared
+capabilities) with its did:key. A consumer pins the publishers it trusts as anchors.
+`tests/downstream_release.rs` is an integration test, so it uses only the public
+API a downstream crate has; its `crush_capsule` module is the whole recipe:
+`RELEASE_V1` (the schema), `registry()`, `sign_release()` and `verify_release()`
+(signature, then shapes). The same file checks that a tampered member, an untrusted
+publisher, an unregistered `v`, an extra member and a verifier that forgot to
+register the type are all refused.
+
+`RELEASE_V1` has no `exp`, so a release signature never expires, and nothing here
+revokes or orders releases (rollback to an older signed release is not detected).
+A downstream type that needs either adds `exp` to `.required(...)` (it may be made
+required, not optional) or a revocation/sequence member of its own.
+
 Rules `register` enforces: the type name matches
 `^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$` (≤ 64 bytes) and uses your own namespace
 (`tantra.*`, …); `v ≥ 1`; `(type, v)` is not already registered; schemas don't list
@@ -185,6 +206,6 @@ presence are enforced. Member *value* types beyond the ones the framing relies o
 - `scripts/sdf-guard-check.py` removes each guard in turn and requires the test
   that pins it to fail: duplicates, floats, surrogates, base64 canonicality,
   `verify_strict`, the weak-key check, `by` authorisation and unknown versions;
-  and, from review, `threshold-rotate`'s `old == iss`, embedded-cert
+  and, from the PR #6 review, `threshold-rotate`'s `old == iss`, embedded-cert
   `nbf`, and `sign`'s cosigner-list checks.
   Run it with `python3 -I scripts/sdf-guard-check.py` on a clean tree.

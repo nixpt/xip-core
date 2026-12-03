@@ -6,7 +6,7 @@
 
 use chrono::{TimeZone, Utc};
 use xip_core::capability::{SigFormat, SDF_SIG_PREFIX};
-use xip_core::constraints::{InferenceConstraints, MyceliumCapabilityConstraints};
+use xip_core::constraints::{CapabilityConstraints, InferenceConstraints};
 use xip_core::envelope::LEGACY_ENVELOPE_MAX_SKEW_SECS;
 use xip_core::sdf::Registry;
 use xip_core::{
@@ -65,7 +65,7 @@ fn xip_envelope_v1_is_registered_with_from_as_issuer() {
     assert_eq!(s.issuer, "from");
 }
 
-/// A past bug: an envelope carrying a token with metadata failed 46/50 after a
+/// The s473 bug: an envelope carrying a token with metadata failed 46/50 after a
 /// JSON round trip. Canonical bytes make the round trip free.
 #[test]
 fn survives_a_json_round_trip() {
@@ -114,7 +114,7 @@ fn every_field_is_signed() {
         (
             "constraints added",
             Box::new(|e| {
-                e.mycelium_constraints = Some(MyceliumCapabilityConstraints {
+                e.constraints = Some(CapabilityConstraints {
                     inference: Some(InferenceConstraints::default()),
                     ..Default::default()
                 })
@@ -138,7 +138,7 @@ fn every_field_is_signed() {
 
 #[test]
 fn constraints_are_signed_when_present() {
-    let c = MyceliumCapabilityConstraints {
+    let c = CapabilityConstraints {
         inference: Some(InferenceConstraints::default()),
         ..Default::default()
     };
@@ -154,7 +154,7 @@ fn constraints_are_signed_when_present() {
     .unwrap();
     assert!(e.verify(id(1).verifying_key()).is_ok());
     let mut m = e.clone();
-    m.mycelium_constraints = None;
+    m.constraints = None;
     assert!(m.verify(id(1).verifying_key()).is_err());
 }
 

@@ -1,4 +1,4 @@
-//! Mycelium capability constraints — the wire shape.
+//! Capability constraints — the wire shape (`constraints` on the envelope).
 //!
 //! These are the lean, serde-only mirror of the richer enforcement structs in
 //! `mycelium::capabilities` (`ResourceLimits`, `InferenceConstraints`,
@@ -23,12 +23,16 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Mycelium capability constraints carried on the XIP wire envelope.
+// These four structs are deliberately NOT `#[non_exhaustive]`: every field is an `Option`
+// and they are `Default`, so callers write `Struct { field: .., ..Default::default() }` and a
+// new optional field does not break them.
+
+/// Capability constraints carried on the XIP wire envelope.
 ///
 /// The caller's declared resource ceiling (`resource`) plus per-capability
 /// limits (`inference`, `storage`). Absent sub-claims are omitted from the wire.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct MyceliumCapabilityConstraints {
+pub struct CapabilityConstraints {
     /// Resource-pool claim — the ceiling the caller asks the node to reserve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<ResourceConstraints>,
@@ -40,7 +44,7 @@ pub struct MyceliumCapabilityConstraints {
     pub storage: Option<StorageConstraints>,
 }
 
-impl MyceliumCapabilityConstraints {
+impl CapabilityConstraints {
     /// True when no sub-claim is present — the wire equivalent of "no constraint".
     pub fn is_empty(&self) -> bool {
         self.resource.is_none() && self.inference.is_none() && self.storage.is_none()
@@ -50,16 +54,22 @@ impl MyceliumCapabilityConstraints {
 /// Resource-pool claim mirroring `mycelium::capabilities::ResourceLimits`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ResourceConstraints {
+    /// CPU cores to reserve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_cores: Option<u32>,
+    /// Memory, in MB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u32>,
+    /// GPU memory, in MB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_memory_mb: Option<u32>,
+    /// Execution time, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_time_ms: Option<u64>,
+    /// Storage, in GB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage_gb: Option<u32>,
+    /// Network bandwidth, in megabits per second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_bandwidth_mbps: Option<u32>,
 }
@@ -67,10 +77,13 @@ pub struct ResourceConstraints {
 /// Inference enforcement caps.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InferenceConstraints {
+    /// Most tokens to generate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
+    /// Execution time cap, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_time_ms: Option<u64>,
+    /// Context-size cap; this crate does not define its unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_context: Option<u32>,
 }
@@ -78,6 +91,7 @@ pub struct InferenceConstraints {
 /// Storage enforcement caps.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StorageConstraints {
+    /// Largest object size, in GB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size_gb: Option<u32>,
 }
@@ -90,7 +104,7 @@ mod tests {
     /// the CBOR wire codec needs (a past wire-format bug).
     #[test]
     fn empty_constraints_serialize_without_nulls() {
-        let c = MyceliumCapabilityConstraints::default();
+        let c = CapabilityConstraints::default();
         assert!(c.is_empty());
         let json = serde_json::to_string(&c).unwrap();
         assert_eq!(
@@ -102,7 +116,7 @@ mod tests {
     /// A populated inference constraint omits its absent siblings.
     #[test]
     fn populated_inference_omits_absent_fields() {
-        let c = MyceliumCapabilityConstraints {
+        let c = CapabilityConstraints {
             inference: Some(InferenceConstraints {
                 max_tokens: Some(100),
                 ..Default::default()
@@ -111,7 +125,7 @@ mod tests {
         };
         let json = serde_json::to_string(&c).unwrap();
         assert_eq!(json, r#"{"inference":{"max_tokens":100}}"#);
-        let back: MyceliumCapabilityConstraints = serde_json::from_str(&json).unwrap();
+        let back: CapabilityConstraints = serde_json::from_str(&json).unwrap();
         assert_eq!(back, c);
     }
 }

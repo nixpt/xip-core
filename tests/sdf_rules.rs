@@ -663,7 +663,7 @@ fn downstream_registers_its_own_types() {
     );
 }
 
-// ---------------------------------------------------------------- review fixes
+// ------------------------------------------------- review fixes (vega, PR #6)
 
 /// F1: `threshold-rotate` moves `iss`'s own pin. P's maintainers cannot sign a
 /// transition whose `old` is another pinned root Q.

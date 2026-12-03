@@ -44,7 +44,7 @@ fn signs_as_sdf1_and_verifies() {
     }
 }
 
-/// A past bug: metadata (a HashMap) re-serialized in another order broke the
+/// The s473 bug: metadata (a HashMap) re-serialized in another order broke the
 /// signature 50/50. JCS sorts at sign and at verify, so a JSON round trip is free.
 #[test]
 fn survives_a_json_round_trip() {

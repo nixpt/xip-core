@@ -53,12 +53,12 @@ The permission behaviour is gated by `tests/key_permissions.rs`, which is mutati
 - Key persistence at `0600`, and a **refusal to load** a key whose mode is broader.
 
 **Forbidden in v1 until a specific adversary is written down for it:**
-- ❌ **Revocation.** The hardest part of any credential system. Against a co-resident adversary who holds your key,
+- ❌ **Revocation** (beyond §6). The hardest part of any credential system. Against a co-resident adversary who holds your key,
   revocation is theatre; across machines there is no distribution channel yet.
-- ❌ **New delegation machinery.** The capability wire types carried over from the origin crate
+- ❌ **New delegation machinery** (beyond §6's `xip.grant`). The capability wire types carried over from the origin crate
   (`CapabilityToken`, `TokenDelegation`, `mint_capability_token`) exist as wire formats. Extending them into
   delegation *chains* with policy needs its own written adversary first.
-- ❌ **Freshness and replay windows.** They need a clock-trust story that doesn't exist yet.
+- ❌ **Freshness and replay windows** (beyond §6's `xip.request`). They need a clock-trust story that doesn't exist yet.
 - ❌ **Session keys, issuance hierarchies, trust levels.**
 
 **The rule:** every cryptographic mechanism in xip-core names, in its own doc comment, the adversary it defeats. A
@@ -79,8 +79,29 @@ mechanism that can't name one doesn't ship.
 attestation, because anything that can read recent history can emit someone else's. Binding an address to a DID must
 not retroactively imply that earlier, unsigned attributions were ever verified.
 
-## 5. Open questions
+## 5. Grants, delegation, revocation, presentation (`xip.grant`)
+
+Written for the mechanisms in `xip_core::grant`. Each names the adversary it defeats and the one it does not.
+
+| mechanism | defeats | does **not** defeat |
+|---|---|---|
+| Delegation that can only narrow (caps, limits, `exp`, `nbf`, `uses`, depth <= 4) | a grantee who widens what it was given; a forged link | a grantor who over-grants in the first place |
+| Chain rooted at a verifier-pinned DID | a self-issued or unknown grantor | compromise of the pinned root key |
+| Required `exp`, enforced | a grant that lives forever | a verifier whose clock is wrong (the verifier supplies `now`) |
+| Signed `xip.revoke` in a signed snapshot; fail closed with no snapshot or one older than the verifier's max age | a grantor ending a grant between issue and `exp`, offline | revocations the verifier has not received yet: a grant can be used for up to the max age after it is revoked. Short `exp` is the real bound |
+| Revoke counts only from the grantor or an ancestor | a delegate cancelling its own grant or a sibling's; a stranger's revoke | an ancestor who revokes maliciously (that is the point of being an ancestor) |
+| `xip.request` signed by the grant's `sub`, naming the enforcer, with a nonce and `iat` window | someone who merely saw a grant and presents it; replay at another enforcer | replay inside the window unless the enforcer remembers nonces (it must), and a co-resident process that can read the `sub` key |
+| Unknown capability or limit key refuses the grant | a grant minted for a name this verifier does not know being read as broader | nothing: it simply denies |
+
+**Agents.** An agent has its own did:key and is certified by its owner; the owner issues it an
+`xip.grant` for what it may do. A verifier that pins the owner accepts the agent's signature only with a grant
+chain back to that owner, and records the agent DID as the signer. **Agents on one machine share one uid, so an
+agent signature is attribution, not authenticity against a co-resident agent** that can read the same key files
+(§2). The owner's grant is the trust root. Separate custody (`memfd_secret`-style handles, or one uid per agent) is
+what would make an agent key mean more.
+
+## 6. Open questions
 
 1. Cross-machine traffic makes the threat model strictly larger than the single-machine case. Downstreams that carry
    it should extend this document, not shrink it.
-2. Revocation, delegation and freshness each need their own written adversary before any code exists.
+2. Revocation reach: a verifier can only honour revocations it has received (§5). Gossip distribution of snapshots is not specified.

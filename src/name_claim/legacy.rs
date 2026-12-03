@@ -1,3 +1,13 @@
+//! **LEGACY, read-only (removed in 0.2.0, [`LEGACY_NAME_REMOVED_IN`]).** The okd
+//! RFC-0012-v2 `NameClaim`: parent on the right (`db.alice` is a child of
+//! `alice`), base58 signatures, no signed expiry. It stays only so a claim that is
+//! already published can still be read and checked during the migration. Outside this
+//! crate it can only be deserialized and verified ([`verify_chain`]): the fields and the
+//! signing helpers are crate-private. It cannot be
+//! minted any more, and `expires_at` is **not authenticated** (the signature does not
+//! cover it): never rely on it. New code uses the SDF/1 `xip.name` API in the
+//! parent module (owner first, `nixpt.vega` is a child of `nixpt`).
+//!
 //! `NameClaim` — RFC-0012-v2 named-account claim, wire-compatible with okd.
 //!
 //! Mirrors `okd_names::NameClaim` (the okd name registry,
@@ -20,34 +30,37 @@
 use crate::error::{ProtoError, ProtoResult};
 use serde::{Deserialize, Serialize};
 
+/// The release in which this module is removed.
+pub const LEGACY_NAME_REMOVED_IN: &str = "0.2.0";
+
 /// A signed name-claim record (RFC-0012-v2). Field names and types mirror
 /// okd's `NameClaim` exactly — do not rename or reorder without coordinating
 /// with the okd side (serde JSON byte-compatibility is load-bearing).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NameClaim {
     /// Fully-qualified within the federation, e.g. "db.alice" or "alice".
-    pub name: String,
+    pub(crate) name: String,
     /// The DID this name binds to (its sovereign holder).
-    pub subject_did: String,
+    pub(crate) subject_did: String,
     /// The subject's Ed25519 public key (z-base58btc multibase, raw 32 bytes —
     /// no multicodec prefix). A subaccount of this name must be signed by this key.
-    pub subject_pubkey: String,
+    pub(crate) subject_pubkey: String,
     /// Parent name ("alice" for "db.alice"); "" for a top-level name.
-    pub parent: String,
+    pub(crate) parent: String,
     /// Who authorized the claim: the registrar for a top-level name, the
     /// parent's owner for a subaccount.
-    pub issuer_did: String,
+    pub(crate) issuer_did: String,
     /// Ed25519 signature (z-base58btc) over [`canonical_bytes`], by the issuer key.
-    pub sig: String,
-    pub created_at: String,
-    pub expires_at: Option<String>,
+    pub(crate) sig: String,
+    pub(crate) created_at: String,
+    pub(crate) expires_at: Option<String>,
 }
 
 /// The canonical message an issuer signs to authorize a name binding.
 /// Byte-identical to the okd name registry's `canonical_bytes` —
 /// domain-separated + deterministic; both signer and verifier derive it
 /// identically on both sides of the mesh.
-pub fn canonical_bytes(
+pub(crate) fn canonical_bytes(
     name: &str,
     subject_did: &str,
     subject_pubkey: &str,
@@ -71,18 +84,18 @@ pub fn parent_of(name: &str) -> String {
 /// Mirrors okd `validate_name`.
 pub fn validate_name(name: &str) -> ProtoResult<()> {
     if name.len() < 2 || name.len() > 64 {
-        return Err(ProtoError::InvalidCapability(format!(
+        return Err(ProtoError::InvalidName(format!(
             "name '{name}' must be 2-64 characters"
         )));
     }
     if name.starts_with('.') || name.ends_with('.') {
-        return Err(ProtoError::InvalidCapability(format!(
+        return Err(ProtoError::InvalidName(format!(
             "name '{name}' must not start or end with a dot"
         )));
     }
     for label in name.split('.') {
         if label.is_empty() {
-            return Err(ProtoError::InvalidCapability(format!(
+            return Err(ProtoError::InvalidName(format!(
                 "name '{name}' has an empty label (no double dots)"
             )));
         }
@@ -90,7 +103,7 @@ pub fn validate_name(name: &str) -> ProtoResult<()> {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
         {
-            return Err(ProtoError::InvalidCapability(format!(
+            return Err(ProtoError::InvalidName(format!(
                 "label '{label}' has invalid chars (allowed: a-z 0-9 - _)"
             )));
         }
@@ -110,14 +123,16 @@ pub fn decode_sig(sig_mb: &str) -> ProtoResult<Vec<u8>> {
 }
 
 /// Encode a raw Ed25519 signature as z-base58btc multibase (okd's `sig` format).
-pub fn encode_sig(sig: &[u8]) -> String {
+#[cfg(test)]
+pub(crate) fn encode_sig(sig: &[u8]) -> String {
     format!("z{}", bs58::encode(sig).into_string())
 }
 
 /// Encode an Ed25519 verifying key as z-base58btc multibase — okd's
 /// `public_key_multibase` format: `z` + bs58 of the RAW 32 key bytes. Note
 /// this is NOT the `did:key` encoding (no 0xed01 multicodec prefix).
-pub fn pubkey_to_multibase(key: &ed25519_dalek::VerifyingKey) -> String {
+#[cfg(test)]
+pub(crate) fn pubkey_to_multibase(key: &ed25519_dalek::VerifyingKey) -> String {
     format!("z{}", bs58::encode(key.as_bytes()).into_string())
 }
 
@@ -125,7 +140,11 @@ pub fn pubkey_to_multibase(key: &ed25519_dalek::VerifyingKey) -> String {
 /// (raw 32 bytes). Returns false on any decode/parse failure (fail-closed).
 /// Mirrors okd `okd_core::did::verify_signature`.
 pub fn verify_signature_mb(public_key_multibase: &str, msg: &[u8], sig: &[u8]) -> bool {
-    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    use ed25519_dalek::{Signature, VerifyingKey};
+    // a raw 32-byte key is 44 base58 characters: bound the work before decoding
+    if public_key_multibase.len() > 64 {
+        return false;
+    }
     let Some(b58) = public_key_multibase.strip_prefix('z') else {
         return false;
     };
@@ -141,28 +160,17 @@ pub fn verify_signature_mb(public_key_multibase: &str, msg: &[u8], sig: &[u8]) -
     let Ok(sig_arr): Result<[u8; 64], _> = sig.try_into() else {
         return false;
     };
-    vk.verify(msg, &Signature::from_bytes(&sig_arr)).is_ok()
-}
-
-/// RFC-0012 v1 §"Resolution Algorithm" DHT alias key for a human-readable name:
-/// `sha256("myc-alias:" + federation_id + ":" + label)`. Both the publisher and
-/// every resolver on the mesh must derive this identically — which is why it
-/// lives here in the shared wire crate rather than in exo-mesh or mycelium.
-pub fn name_alias_key(federation_id: &str, name: &str) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(b"myc-alias:");
-    h.update(federation_id.as_bytes());
-    h.update(b":");
-    h.update(name.as_bytes());
-    h.finalize().into()
+    !vk.is_weak()
+        && vk
+            .verify_strict(msg, &Signature::from_bytes(&sig_arr))
+            .is_ok()
 }
 
 impl NameClaim {
-    /// Build and sign a claim with the issuer's key. `created_at` is the
-    /// caller-supplied RFC3339 timestamp (mesh-proto stays clock-agnostic for
-    /// wire types; okd stamps with `now_rfc3339`).
-    pub fn new_signed(
+    /// Build and sign a legacy claim. **Test-only**: the legacy encoding is
+    /// read-only, so nothing outside this crate's tests can mint one.
+    #[cfg(test)]
+    pub(crate) fn new_signed(
         name: impl Into<String>,
         subject_did: impl Into<String>,
         subject_pubkey: impl Into<String>,
@@ -223,7 +231,7 @@ impl NameClaim {
 /// checked. Any structural or cryptographic failure rejects the whole chain.
 pub fn verify_chain(claims: &[NameClaim], root_registrar_pubkey_mb: &str) -> ProtoResult<()> {
     if claims.is_empty() {
-        return Err(ProtoError::InvalidCapability(
+        return Err(ProtoError::InvalidName(
             "empty name-claim chain".to_string(),
         ));
     }
@@ -233,7 +241,7 @@ pub fn verify_chain(claims: &[NameClaim], root_registrar_pubkey_mb: &str) -> Pro
         // omits it), so never trust it as-is: it must match the name's
         // structure, and the link checks below bind it cryptographically.
         if claim.parent != parent_of(&claim.name) {
-            return Err(ProtoError::InvalidCapability(format!(
+            return Err(ProtoError::InvalidName(format!(
                 "claim '{}' carries parent '{}' but the name implies '{}'",
                 claim.name,
                 claim.parent,
@@ -244,7 +252,7 @@ pub fn verify_chain(claims: &[NameClaim], root_registrar_pubkey_mb: &str) -> Pro
         if claim.parent.is_empty() {
             // Top-level: must terminate the chain, signed by the registrar.
             if i + 1 != claims.len() {
-                return Err(ProtoError::InvalidCapability(format!(
+                return Err(ProtoError::InvalidName(format!(
                     "chain continues past top-level claim '{}'",
                     claim.name
                 )));
@@ -256,19 +264,19 @@ pub fn verify_chain(claims: &[NameClaim], root_registrar_pubkey_mb: &str) -> Pro
         // must be the parent's subject, and the signature must verify against
         // the parent owner's key.
         let parent = claims.get(i + 1).ok_or_else(|| {
-            ProtoError::InvalidCapability(format!(
+            ProtoError::InvalidName(format!(
                 "truncated chain: '{}' has parent '{}' but the chain ends",
                 claim.name, claim.parent
             ))
         })?;
         if parent.name != claim.parent {
-            return Err(ProtoError::InvalidCapability(format!(
+            return Err(ProtoError::InvalidName(format!(
                 "chain order broken: '{}' expects parent '{}', got '{}'",
                 claim.name, claim.parent, parent.name
             )));
         }
         if claim.issuer_did != parent.subject_did {
-            return Err(ProtoError::InvalidCapability(format!(
+            return Err(ProtoError::InvalidName(format!(
                 "'{}' was issued by {} but its parent '{}' is owned by {}",
                 claim.name, claim.issuer_did, claim.parent, parent.subject_did
             )));
@@ -277,7 +285,7 @@ pub fn verify_chain(claims: &[NameClaim], root_registrar_pubkey_mb: &str) -> Pro
     }
     // Unreachable while the loop's top-level arm returns, but keep the
     // fail-closed terminator okd has.
-    Err(ProtoError::InvalidCapability(
+    Err(ProtoError::InvalidName(
         "name-claim chain did not terminate at a top-level claim".to_string(),
     ))
 }
@@ -515,15 +523,16 @@ mod tests {
     }
 
     #[test]
-    fn alias_key_is_deterministic_and_federation_scoped() {
-        let k1 = name_alias_key("fed-a", "alice");
-        assert_eq!(k1, name_alias_key("fed-a", "alice"));
-        assert_ne!(k1, name_alias_key("fed-b", "alice"));
-        assert_ne!(k1, name_alias_key("fed-a", "bob"));
-        // Pin the exact preimage: sha256("myc-alias:fed-a:alice") per RFC-0012
-        // v1 §Resolution Algorithm.
-        use sha2::{Digest, Sha256};
-        let expected: [u8; 32] = Sha256::digest(b"myc-alias:fed-a:alice").into();
-        assert_eq!(k1, expected);
+    fn legacy_verify_refuses_a_weak_key_and_an_oversized_one() {
+        let mut weak = [0u8; 32];
+        weak[0] = 1;
+        let mut sig = [0u8; 64];
+        sig[0] = 1;
+        let mb = format!("z{}", bs58::encode(weak).into_string());
+        assert!(!verify_signature_mb(&mb, b"anything", &sig));
+        let long = format!("z{}", "9".repeat(200_000));
+        let t = std::time::Instant::now();
+        assert!(!verify_signature_mb(&long, b"anything", &sig));
+        assert!(t.elapsed() < std::time::Duration::from_millis(100));
     }
 }

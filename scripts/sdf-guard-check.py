@@ -94,7 +94,7 @@ GUARDS = [
         "let schema = registry\n        .get(expected, v)\n        .or_else(|| registry.get(expected, 1))\n        .ok_or(SdfError::UnknownVersion)?;",
         ["--test", "sdf_vectors", "n6_unknown_version"],
     ),
-    # Review fixes.
+    # Review fixes (vega on PR #6).
     (
         "F1: threshold-rotate old == iss (P's maintainers re-point Q's root)",
         "src/sdf/verify.rs",

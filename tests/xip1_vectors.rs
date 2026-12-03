@@ -3,43 +3,48 @@
 //! deterministic, so the signatures are fixed too.
 
 use chrono::{TimeZone, Utc};
-use std::collections::HashMap;
 use xip_core::sdf::{self, Object};
-use xip_core::{CapabilityScope, CapabilityToken, InvocationType, XipIdentity, XipMessage};
+use xip_core::{CapabilityToken, InvocationType, XipIdentity, XipMessage};
 
+// The wire types are `#[non_exhaustive]`, so a downstream crate cannot build one with a struct
+// literal. Vectors are built from their JSON, which is also what a peer sends.
 pub fn vector_token() -> CapabilityToken {
     let iss = XipIdentity::from_signing_key_bytes([1; 32]);
     let aud = XipIdentity::from_signing_key_bytes([2; 32]);
-    let mut t = CapabilityToken {
-        id: "token_0123456789abcdef".into(),
-        aud: aud.did().into(),
-        iss: iss.did().into(),
-        capability: "net.echo".into(),
-        scope: CapabilityScope::Service("echo".into()),
-        exp: Some(Utc.timestamp_opt(1_791_291_600, 0).unwrap()),
-        nbf: None,
-        iat: Utc.timestamp_opt(1_791_288_000, 0).unwrap(),
-        metadata: HashMap::from([("purpose".to_string(), serde_json::json!("vector"))]),
-        sig: String::new(),
-    };
+    let rfc = |t: i64| Utc.timestamp_opt(t, 0).unwrap().to_rfc3339();
+    let mut t: CapabilityToken = serde_json::from_value(serde_json::json!({
+        "id": "token_0123456789abcdef",
+        "aud": aud.did(),
+        "iss": iss.did(),
+        "capability": "net.echo",
+        "scope": {"type": "Service", "value": "echo"},
+        "exp": rfc(1_791_291_600),
+        "iat": rfc(1_791_288_000),
+        "metadata": {"purpose": "vector"},
+        "sig": ""
+    }))
+    .unwrap();
     t.sign(iss.signing_key()).unwrap();
     t
 }
 
 pub fn vector_message() -> XipMessage {
     let from = XipIdentity::from_signing_key_bytes([2; 32]);
-    XipMessage {
-        xip: "1.0".into(),
-        id: "00000000000000ff".into(),
-        from: from.did().into(),
-        to: XipIdentity::from_signing_key_bytes([1; 32]).did().into(),
-        invocation: InvocationType::Invoke("net.echo".into()),
-        body: serde_json::json!({"d": "aGk="}),
-        capability_token: Some(vector_token()),
-        mycelium_constraints: None,
-        nonce: "nonce-vector".into(),
-        ts: 1_791_288_060,
-    }
+    let mut v = serde_json::json!({
+        "xip": "1.0",
+        "id": "00000000000000ff",
+        "from": from.did(),
+        "to": XipIdentity::from_signing_key_bytes([1; 32]).did(),
+        "body": {"d": "aGk="},
+        "capability_token": vector_token(),
+        "nonce": "nonce-vector",
+        "ts": 1_791_288_060
+    });
+    let inv = serde_json::to_value(InvocationType::Invoke("net.echo".into())).unwrap();
+    v.as_object_mut()
+        .unwrap()
+        .extend(inv.as_object().unwrap().clone());
+    serde_json::from_value(v).unwrap()
 }
 
 fn input(p: &Object) -> String {

@@ -1,7 +1,7 @@
 # XIP signed encoding (XIP-1)
 
 Capability tokens and envelopes are signed as **SDF/1** documents, the fleet's one
-signed-document format. The normative spec is [`SDF-1.md`](SDF-1.md)
+signed-document format. The normative spec is deck12 `docs/SIGNING-SPEC.md`
 (§2-§9 for the format, §13 for xip-core's types); the implementation is
 [`xip_core::sdf`](SDF.md). This page gives the xip-core-specific part: how a
 `CapabilityToken` and an `XipEnvelope` become SDF/1 payloads, how the signature is
@@ -29,7 +29,7 @@ signature     = Ed25519 (verify_strict) over signing_input
 
 ## `xip.envelope` v1 (an `XipEnvelope`)
 
-`from` is the issuer member **instead of** `iss` (SDF-1 §13 erratum, captain
+`from` is the issuer member **instead of** `iss` (SIGNING-SPEC §13 erratum, captain
 2026-11-03): the signer must be `from`.
 
 | member | from | notes |
@@ -41,7 +41,7 @@ signature     = Ed25519 (verify_strict) over signing_input
 | `invocation` | `invocation` | its JSON, e.g. `{"cap":"net.echo","type":"Invoke"}` |
 | `body_sha256` | `body` | `"sha256:"` + hex SHA-256 of `JCS(body)`. A body holding a float, or an integer beyond ±(2^53−1), is refused at sign: SDF/1 signs integers only, in that range, so send it as a string or bytes |
 | `token` | `capability_token` | optional: the token's full `xip.cap` document (with `sigs`); a legacy-signed token is bound as its JSON until 0.2.0 |
-| `constraints` | `mycelium_constraints` | optional: its JSON |
+| `constraints` | `constraints` | optional: its JSON. Older JSON that names it `mycelium_constraints` is still read |
 
 `xip` is not a member (the registry's `(type, v)` replaces it), but verify refuses an
 envelope whose `xip` is not `1.0`.
@@ -53,7 +53,7 @@ The Rust types and their JSON wire form are unchanged. The `sig` field holds
 never contain `:`.
 
 For an SDF/1 signature, `verify(key)` treats the key as the only trust anchor: the
-key must be `iss`'s (token) or `from`'s (envelope), and SDF-1 §9's time rules
+key must be `iss`'s (token) or `from`'s (envelope), and SIGNING-SPEC §9's time rules
 apply (a token's `exp`/`nbf`; an `iat` more than 300 s in the future).
 `verify_format(key, now)` also says which form matched. None of this holds for a
 legacy signature; see below.

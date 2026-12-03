@@ -14,12 +14,16 @@ jobs:
         with:
           components: clippy, rustfmt
       - name: build
-        run: cargo build --locked
+        run: cargo build --locked --workspace
       - name: test
-        run: cargo test --locked
+        run: cargo test --locked --workspace
       - name: clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: fmt
-        run: cargo fmt --check
+        run: cargo fmt --all --check
+      - name: xip-cap is no_std
+        run: |
+          rustup target add thumbv7em-none-eabi
+          cargo build --locked -p xip-cap --no-default-features --target thumbv7em-none-eabi
       - name: no stray whitespace
         run: git diff --check

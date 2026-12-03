@@ -35,7 +35,12 @@ pub enum SdfError {
     /// Step 2/3: not SDF-JSON, or `sigs` is not 1–16 `{by, sig}` objects.
     Malformed(Malformed),
     /// Step 4: `type` is not the type the caller expected.
-    WrongType { expected: String, found: String },
+    WrongType {
+        /// The type the caller expected.
+        expected: String,
+        /// The type the document declares.
+        found: String,
+    },
     /// Step 4: `(type, v)` is not in the registry.
     UnknownVersion,
     /// Step 5: the payload does not match its closed schema.
@@ -67,7 +72,9 @@ pub enum SdfError {
 /// Detail for [`SdfError::Malformed`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Malformed {
+    /// The bytes are not valid SDF-JSON.
     Json(JsonError),
+    /// The `sigs` member is malformed; the string says how.
     Sigs(&'static str),
 }
 
@@ -134,6 +141,7 @@ impl std::error::Error for SdfError {}
 pub struct AuthoritySet {
     /// The set document's `doc_id`; a payload's `authority` must equal it.
     pub doc_id: String,
+    /// DIDs of the set's members.
     pub members: BTreeSet<String>,
     /// *k*: the minimum number of distinct member signatures.
     pub threshold: usize,
@@ -195,8 +203,11 @@ impl Context {
 /// A verified document (§9 step 11). Type-specific checks run on `payload`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verified {
+    /// The document id: a SHA-256 digest of the signing input; see [`doc_id`].
     pub doc_id: String,
+    /// The document's `type`.
     pub type_name: String,
+    /// The document's version `v`.
     pub v: u32,
     /// The document without `sigs`.
     pub payload: Object,
@@ -214,7 +225,9 @@ pub struct Verified {
 /// One `sigs` entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigEntry {
+    /// DID of the signer.
     pub by: String,
+    /// The signature, base64url.
     pub sig: String,
 }
 

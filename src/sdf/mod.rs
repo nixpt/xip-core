@@ -15,7 +15,7 @@
 //! cross-type replay and cross-protocol reuse; whole-payload JCS defeats
 //! field-boundary shifting and round-trip drift (XIP-1); the strict parser
 //! ([`json`]) defeats parser differentials; deriving the key from `by`
-//! ([`verify`]) defeats key/identity confusion (XIP-2); `verify_strict` plus
+//! ([`verify()`]) defeats key/identity confusion (XIP-2); `verify_strict` plus
 //! weak-key rejection ([`encoding`]) defeats small-order universal forgery
 //! (N1); the [`registry`] defeats downgrade.
 //!
@@ -43,7 +43,7 @@ use ed25519_dalek::Signer;
 /// Sign `doc` as `identity` and return the document with the new entry
 /// appended to `sigs` (created if absent).
 ///
-/// Refuses anything [`verify`] would refuse for reasons the signer can know:
+/// Refuses anything [`verify()`] would refuse for reasons the signer can know:
 /// an unregistered `(type, v)`, a payload outside its closed schema, a signer
 /// the type's mode does not authorise (`single`: must be `iss`; `cosigned`:
 /// `iss` or a listed cosigner, the list non-empty, distinct and not naming

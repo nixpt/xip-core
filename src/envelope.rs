@@ -9,58 +9,89 @@ use crate::identity::XipIdentity;
 use crate::sdf::{self, encoding, Context, JsonError, Object, Registry, Value};
 use crate::{
     capability::CapabilityToken,
-    constraints::MyceliumCapabilityConstraints,
+    constraints::CapabilityConstraints,
     error::{ProtoError, ProtoResult},
     invocation::InvocationType,
     types::{Did, MessageId, Nonce, Signature, Timestamp},
     XIP_PROTOCOL_VERSION,
 };
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signature as Ed25519Signature, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature as Ed25519Signature, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Signed XIP message envelope — the core wire unit on the mesh.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct XipEnvelope {
+    /// Protocol version; must equal [`XIP_PROTOCOL_VERSION`] to verify.
     pub xip: String,
+    /// Message id, generated at creation.
     pub id: MessageId,
+    /// Sender DID. The signing key must be this DID's.
     pub from: Did,
+    /// Recipient DID.
     pub to: Did,
+    /// Invocation kind and capability name; flattened into the envelope as `type` and `cap`.
     #[serde(flatten)]
     pub invocation: InvocationType,
+    /// Payload. Signed as the SHA-256 of its canonical JSON bytes; signing refuses a body holding a float.
     pub body: serde_json::Value,
+    /// Optional capability token; omitted from the wire when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capability_token: Option<CapabilityToken>,
-    /// Mycelium capability constraints claimed for this invocation.
+    /// Capability constraints claimed for this invocation.
     /// Omitted from the wire when absent (skip + default) so the CBOR codec never
     /// sees a `null` here — see [`crate::constraints`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mycelium_constraints: Option<MyceliumCapabilityConstraints>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "mycelium_constraints"
+    )]
+    pub constraints: Option<CapabilityConstraints>,
+    /// Per-message nonce, generated at creation.
     pub nonce: Nonce,
+    /// Creation time, unix seconds. Signed as `iat`.
     pub ts: Timestamp,
+    /// Signature over the message by `from`: `sdf1:` plus base64url, or a bs58 legacy signature.
     pub sig: Signature,
 }
 
 /// Unsigned XIP message (pre-signature canonical form).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct XipMessage {
+    /// Protocol version; must equal [`XIP_PROTOCOL_VERSION`] to verify.
     pub xip: String,
+    /// Message id.
     pub id: MessageId,
+    /// Sender DID. The signing key must be this DID's.
     pub from: Did,
+    /// Recipient DID.
     pub to: Did,
+    /// Invocation kind and capability name; flattened into the message as `type` and `cap`.
     #[serde(flatten)]
     pub invocation: InvocationType,
+    /// Payload. Signed as the SHA-256 of its canonical JSON bytes; signing refuses a body holding a float.
     pub body: serde_json::Value,
+    /// Optional capability token; omitted from the wire when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capability_token: Option<CapabilityToken>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mycelium_constraints: Option<MyceliumCapabilityConstraints>,
+    /// Optional constraint claim, bound into the signature when present.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "mycelium_constraints"
+    )]
+    pub constraints: Option<CapabilityConstraints>,
+    /// Per-message nonce.
     pub nonce: Nonce,
+    /// Creation time, unix seconds. Signed as `iat`.
     pub ts: Timestamp,
 }
 
 impl XipEnvelope {
+    /// Build and sign an envelope with no constraints. The id, nonce and `ts` are generated; `signing_key` must be `from`'s. See [`Self::new_with_constraints`].
     pub fn new(
         from: Did,
         to: Did,
@@ -84,7 +115,7 @@ impl XipEnvelope {
     ///
     /// The constraint is part of the signed bytes (when present), so a node can
     /// trust the claimed ceiling came from the caller, not a man-in-the-middle.
-    /// [`Self::new`] delegates here with `mycelium_constraints = None`.
+    /// [`Self::new`] delegates here with `constraints = None`.
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_constraints(
         from: Did,
@@ -92,7 +123,7 @@ impl XipEnvelope {
         invocation: InvocationType,
         body: serde_json::Value,
         capability_token: Option<CapabilityToken>,
-        mycelium_constraints: Option<MyceliumCapabilityConstraints>,
+        constraints: Option<CapabilityConstraints>,
         signing_key: &SigningKey,
     ) -> ProtoResult<Self> {
         let id = generate_message_id();
@@ -107,7 +138,7 @@ impl XipEnvelope {
             invocation: invocation.clone(),
             body: body.clone(),
             capability_token: capability_token.clone(),
-            mycelium_constraints: mycelium_constraints.clone(),
+            constraints: constraints.clone(),
             nonce: nonce.clone(),
             ts,
         };
@@ -122,18 +153,20 @@ impl XipEnvelope {
             invocation,
             body,
             capability_token,
-            mycelium_constraints,
+            constraints,
             nonce,
             ts,
             sig: signature,
         })
     }
 
+    /// True if `ts` is more than `max_age_secs` (default 300) from now, in either direction.
     pub fn is_expired(&self, max_age_secs: Option<i64>) -> bool {
         let max_age = max_age_secs.unwrap_or(300);
         older_than(current_timestamp(), self.ts, max_age)
     }
 
+    /// The capability name carried by `invocation`.
     pub fn capability(&self) -> &str {
         match &self.invocation {
             InvocationType::Invoke(cap) => cap,
@@ -143,6 +176,7 @@ impl XipEnvelope {
         }
     }
 
+    /// The invocation kind as a lowercase string: `invoke`, `stream`, `subscribe` or `signal`.
     pub fn invocation_type(&self) -> &str {
         match &self.invocation {
             InvocationType::Invoke(_) => "invoke",
@@ -153,8 +187,17 @@ impl XipEnvelope {
     }
 
     /// Verify against `verifying_key`, which must be `from`'s, at the current time.
+    ///
+    /// For a legacy-signed envelope this does not tie `from` to the key; the caller must.
+    /// Use [`Self::verify_from_did`], which does.
     pub fn verify(&self, verifying_key: &VerifyingKey) -> ProtoResult<()> {
         self.verify_format(verifying_key, Utc::now()).map(|_| ())
+    }
+
+    /// Verify against the key `from` names, so the claimed sender is the signer.
+    /// Prefer this to [`Self::verify`], which trusts the caller to pass the right key.
+    pub fn verify_from_did(&self) -> ProtoResult<()> {
+        self.verify(&crate::verifying_key_from_did(&self.from)?)
     }
 
     /// Verify and say which form matched; see [`XipMessage::verify_format`].
@@ -175,7 +218,7 @@ impl XipEnvelope {
             invocation: self.invocation.clone(),
             body: self.body.clone(),
             capability_token: self.capability_token.clone(),
-            mycelium_constraints: self.mycelium_constraints.clone(),
+            constraints: self.constraints.clone(),
             nonce: self.nonce.clone(),
             ts: self.ts,
         }
@@ -254,7 +297,7 @@ impl XipMessage {
             };
             put("token", doc);
         }
-        if let Some(c) = &self.mycelium_constraints {
+        if let Some(c) = &self.constraints {
             put(
                 "constraints",
                 jcs(&serde_json::to_value(c)?, "constraints")?,
@@ -336,6 +379,11 @@ impl XipMessage {
         verifying_key: &VerifyingKey,
         signature_str: &Signature,
     ) -> ProtoResult<()> {
+        if verifying_key.is_weak() {
+            return Err(ProtoError::InvalidSignature(
+                "weak (small-order) public key".into(),
+            ));
+        }
         let message_bytes = self.to_signable_bytes()?;
         let signature_bytes = bs58::decode(signature_str).into_vec().map_err(|e| {
             ProtoError::InvalidSignature(format!("invalid signature encoding: {e}"))
@@ -347,7 +395,7 @@ impl XipMessage {
         let signature = Ed25519Signature::from_bytes(&signature_bytes_array);
 
         verifying_key
-            .verify(&message_bytes, &signature)
+            .verify_strict(&message_bytes, &signature)
             .map_err(|e| {
                 ProtoError::InvalidSignature(format!("signature verification failed: {e}"))
             })
@@ -373,7 +421,7 @@ impl XipMessage {
         // canonical input to the pre-constraints form. A `None` here appends nothing
         // (not `"null"`) → existing signatures stay valid across the upgrade and
         // mixed-version meshes don't spuriously fail verification.
-        if let Some(constraints) = &self.mycelium_constraints {
+        if let Some(constraints) = &self.constraints {
             canonical.push_str(&serde_json::to_string(constraints)?);
         }
         Ok(canonical.into_bytes())

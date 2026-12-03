@@ -1,0 +1,18 @@
+[package]
+name = "xip-cap"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "One capability model for the XIP stack: a name grammar, scope kinds with one `covers` rule each, a registry of names, grant sets that can only narrow, and a per-call decision. no_std, no dependencies."
+repository = "https://github.com/nixpt/xip-core"
+readme = "README.md"
+keywords = ["capability", "authorization", "sandbox", "no-std"]
+categories = ["no-std", "authentication"]
+
+# INTENTIONALLY zero dependencies: kernels and VMs use this
+# crate without pulling in crypto. The signed half (`xip.grant`) lives in xip-core.
+[dependencies]
+
+[features]
+default = ["std"]
+std = []
