@@ -1,0 +1,50 @@
+{
+ "envelope": {
+  "body": {
+   "d": "aGk="
+  },
+  "cap": "net.echo",
+  "capability_token": {
+   "aud": "did:key:z6Mkfmm57fsb6VL7zVusP8zeA9SYkCKdvUhby2G7Yh8vvQ1P",
+   "capability": "net.echo",
+   "exp": "2100-01-01T00:00:00Z",
+   "iat": "2026-11-09T07:38:44.141329769Z",
+   "id": "token_ebe4e44a28bfd348",
+   "iss": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z",
+   "metadata": {
+    "purpose": "fixture"
+   },
+   "nbf": null,
+   "scope": {
+    "type": "Service",
+    "value": "echo"
+   },
+   "sig": "5Vz8gQrRxFjMGWWLc1TcEqGmqqb5qT3TS1VtjQL2jgcg3g2XHDj9HLZZAus1BKqbW5tZzqfAAgbXchJGHXNP9XjK"
+  },
+  "from": "did:key:z6Mkfmm57fsb6VL7zVusP8zeA9SYkCKdvUhby2G7Yh8vvQ1P",
+  "id": "31a473d8c15b2ebf",
+  "nonce": "C67fnpTZcPtiveAazJY8eB",
+  "sig": "3cFB5N44gxYM2zrjwcHFpQCoTf4k3XPYiMGQXM9CLV3FDbLDHk1dpwTEvTij9KWJdSsiSHEAVx38GomvjhzbDQAY",
+  "to": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z",
+  "ts": 1794209924,
+  "type": "Invoke",
+  "xip": "1.0"
+ },
+ "token": {
+  "aud": "did:key:z6Mkfmm57fsb6VL7zVusP8zeA9SYkCKdvUhby2G7Yh8vvQ1P",
+  "capability": "net.echo",
+  "exp": "2100-01-01T00:00:00Z",
+  "iat": "2026-11-09T07:38:44.141329769Z",
+  "id": "token_ebe4e44a28bfd348",
+  "iss": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z",
+  "metadata": {
+   "purpose": "fixture"
+  },
+  "nbf": null,
+  "scope": {
+   "type": "Service",
+   "value": "echo"
+  },
+  "sig": "5Vz8gQrRxFjMGWWLc1TcEqGmqqb5qT3TS1VtjQL2jgcg3g2XHDj9HLZZAus1BKqbW5tZzqfAAgbXchJGHXNP9XjK"
+ }
+}

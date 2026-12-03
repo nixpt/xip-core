@@ -1,0 +1,30 @@
+[package]
+name = "xip-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Identity and wire-format core for the Exosphere Invocation Protocol (XIP): DIDs, signed envelopes, capability tokens, key custody. Transport-free."
+repository = "https://github.com/nixpt/xip-core"
+readme = "README.md"
+keywords = ["did", "ed25519", "identity", "capability", "envelope"]
+categories = ["cryptography", "authentication", "encoding"]
+include = ["src/**/*.rs", "tests/**/*.rs", "docs/**/*.md", "CHANGELOG.md", "README.md", "THREAT_MODEL.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+rand = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+bs58 = "0.5"
+# RFC-0012 alias-key derivation (name_claim). Already in-tree transitively via
+# ed25519-dalek, so this adds no new dependency to the lean wire crate.
+sha2 = "0.10"
+# XIP-1: a legacy (pre-SDF/1) signature that verifies is logged at warn until 0.2.0.
+log = "0.4"
+
+[dev-dependencies]
+# Test-only: builds the small-order-R signature that proves `verify_strict` is
+# load-bearing (tests/sdf_vectors.rs). Already in-tree via ed25519-dalek.
+curve25519-dalek = "4.1"
+cbor4ii = { version = "0.3", features = ["serde1", "use_std"] }
